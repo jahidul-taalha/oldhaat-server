@@ -125,5 +125,44 @@ export const decideSellerApplication = async (id, adminId, { decision, reason })
 
 export const getApprovedSellerByUserId = async (userId) => {
   const profile = await findByUserId(userId);
-  return profile?.status === "approved" ? profile : null;
+  if (profile?.status === "approved") return profile;
+  // Idempotent recovery for seller-role users missing a profile document.
+  if (!profile) {
+    const recovered = await ensureSellerProfileForSellerRole(userId);
+    return recovered?.status === "approved" ? recovered : null;
+  }
+  return null;
+};
+
+export const ensureSellerProfileForSellerRole = async (userId) => {
+  if (!ObjectId.isValid(userId)) return null;
+  const existing = await findByUserId(userId);
+  if (existing) return existing;
+
+  const user = await getCollection(USERS).findOne({ _id: new ObjectId(userId) });
+  if (!user || user.role !== "seller") return null;
+
+  const now = new Date();
+  const doc = {
+    userId: new ObjectId(userId),
+    shopName: user.name ? `${user.name}'s Shop` : "Seller Shop",
+    description: "Seller profile recovered automatically. Please update your shop details.",
+    phone: "",
+    location: "",
+    status: "approved",
+    rejectionReason: "",
+    reviewedBy: null,
+    reviewedAt: now,
+    recovered: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    const result = await getCollection(SELLERS).insertOne(doc);
+    return { ...doc, _id: result.insertedId };
+  } catch (error) {
+    if (error?.code === 11000) return findByUserId(userId);
+    throw error;
+  }
 };

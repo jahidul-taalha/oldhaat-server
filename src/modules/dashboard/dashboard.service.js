@@ -87,14 +87,47 @@ export const getAdminDashboard = async () => {
   };
 };
 
+const ensureSellerProfile = async (userId) => {
+  const sellerId = toId(userId);
+  const sellersCol = getCollection(SELLERS);
+  const existing = await sellersCol.findOne({ userId: sellerId });
+  if (existing) return existing;
+
+  const user = await getCollection(USERS).findOne({ _id: sellerId });
+  if (!user || user.role !== "seller") return null;
+
+  const now = new Date();
+  const doc = {
+    userId: sellerId,
+    shopName: user.name ? `${user.name}'s Shop` : "Seller Shop",
+    description: "Seller profile recovered automatically. Please update your shop details.",
+    phone: "",
+    location: "",
+    status: "approved",
+    rejectionReason: "",
+    reviewedBy: null,
+    reviewedAt: now,
+    recovered: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+  try {
+    const result = await sellersCol.insertOne(doc);
+    return { ...doc, _id: result.insertedId };
+  } catch (error) {
+    if (error?.code === 11000) return sellersCol.findOne({ userId: sellerId });
+    throw error;
+  }
+};
+
 export const getSellerDashboard = async (userId) => {
   const sellerId = toId(userId);
   const sellersCol = getCollection(SELLERS);
   const listingsCol = getCollection(LISTINGS);
   const ordersCol = getCollection(ORDERS);
 
-  const seller = await sellersCol.findOne({ userId: sellerId });
-  if (!seller) throw new ApiError(404, "Seller profile not found");
+  const seller = await ensureSellerProfile(userId);
+  if (!seller) throw new ApiError(404, "Seller profile not found. Please complete your seller application first.");
 
   const [listingStats, ordersByStatus, revenueAgg, revenueByMonth, recentListings, recentOrders] = await Promise.all([
     listingsCol.aggregate([{ $match: { sellerId } }, { $group: { _id: "$status", count: { $sum: 1 } } }]).toArray(),
