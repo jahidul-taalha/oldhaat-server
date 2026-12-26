@@ -2,13 +2,21 @@ import app from "./app/app.js";
 import { closeDB, connectDB } from "./config/database.js";
 import config from "./config/env.js";
 import { ensureUserIndexes } from "./modules/user/user.service.js";
+import { ensureSellerIndexes } from "./modules/seller/seller.service.js";
+import { ensureCategoryIndexes } from "./modules/category/category.service.js";
+import { ensureListingIndexes } from "./modules/listing/listing.service.js";
 
 let server;
 
 const startServer = async () => {
   try {
     await connectDB();
-    await ensureUserIndexes();
+    await Promise.all([
+      ensureUserIndexes(),
+      ensureSellerIndexes(),
+      ensureCategoryIndexes(),
+      ensureListingIndexes(),
+    ]);
 
     server = app.listen(config.port, () => {
       console.log(`Server running on port ${config.port} (${config.nodeEnv})`);

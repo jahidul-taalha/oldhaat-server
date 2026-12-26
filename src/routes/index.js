@@ -2,6 +2,9 @@ import { Router } from "express";
 import { getDB } from "../config/database.js";
 import authRoutes from "../modules/auth/auth.routes.js";
 import userRoutes from "../modules/user/user.routes.js";
+import sellerRoutes from "../modules/seller/seller.routes.js";
+import categoryRoutes from "../modules/category/category.routes.js";
+import listingRoutes from "../modules/listing/listing.routes.js";
 
 const router = Router();
 
@@ -30,5 +33,8 @@ router.get("/health", async (_req, res) => {
 
 router.use("/auth", authRoutes);
 router.use("/users", userRoutes);
+router.use("/sellers", sellerRoutes);
+router.use("/categories", categoryRoutes);
+router.use("/listings", listingRoutes);
 
 export default router;

@@ -1,0 +1,226 @@
+import { ObjectId } from "mongodb";
+import config from "../../config/env.js";
+import { getCollection } from "../../config/database.js";
+import ApiError from "../../utils/ApiError.js";
+import { getCategoryById } from "../category/category.service.js";
+import { getApprovedSellerByUserId } from "../seller/seller.service.js";
+
+const LISTINGS = "listings";
+const CATEGORIES = "categories";
+const SELLERS = "sellers";
+
+export const ensureListingIndexes = async () => {
+  await getCollection(LISTINGS).createIndex({ sellerId: 1, createdAt: -1 });
+  await getCollection(LISTINGS).createIndex({ status: 1, availability: 1, createdAt: -1 });
+  await getCollection(LISTINGS).createIndex({ categoryId: 1 });
+};
+
+const findById = async (id) => {
+  if (!ObjectId.isValid(id)) return null;
+  return getCollection(LISTINGS).findOne({ _id: new ObjectId(id) });
+};
+
+const enrich = async (listings) => {
+  if (listings.length === 0) return [];
+
+  const categoryIds = [...new Set(listings.map((l) => l.categoryId?.toString()).filter(Boolean))]
+    .map((id) => new ObjectId(id));
+  const sellerIds = [...new Set(listings.map((l) => l.sellerId?.toString()).filter(Boolean))]
+    .map((id) => new ObjectId(id));
+
+  const [categories, sellers] = await Promise.all([
+    getCollection(CATEGORIES).find({ _id: { $in: categoryIds } }).toArray(),
+    getCollection(SELLERS).find({ _id: { $in: sellerIds } }).toArray(),
+  ]);
+
+  const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
+  const sellerMap = new Map(sellers.map((s) => [s._id.toString(), s]));
+
+  return listings.map((listing) => ({
+    ...listing,
+    category: categoryMap.get(listing.categoryId?.toString()) || null,
+    seller: (() => {
+      const s = sellerMap.get(listing.sellerId?.toString());
+      return s ? { id: s._id, shopName: s.shopName, location: s.location || "" } : null;
+    })(),
+  }));
+};
+
+export const listPublicListings = async (query = {}) => {
+  const filter = { status: "approved", availability: true };
+
+  if (typeof query.categoryId === "string" && ObjectId.isValid(query.categoryId)) {
+    filter.categoryId = new ObjectId(query.categoryId);
+  }
+  if (typeof query.condition === "string" && query.condition.trim()) {
+    filter.condition = query.condition.trim().toLowerCase();
+  }
+  if (typeof query.search === "string" && query.search.trim()) {
+    const escaped = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    filter.$or = [{ title: regex }, { description: regex }];
+  }
+
+  const limit = Math.min(Math.max(Number(query.limit) || 24, 1), 100);
+  const page = Math.max(Number(query.page) || 1, 1);
+
+  const [listings, total] = await Promise.all([
+    getCollection(LISTINGS)
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+    getCollection(LISTINGS).countDocuments(filter),
+  ]);
+
+  return { items: await enrich(listings), total, page, limit };
+};
+
+export const getListingById = async (id, viewer = null) => {
+  const listing = await findById(id);
+  if (!listing) throw new ApiError(404, "Listing not found");
+
+  const isPublic = listing.status === "approved" && listing.availability;
+  const isOwner = viewer && listing.sellerId.toString() === viewer.id;
+  const isAdmin = viewer?.role === "admin";
+
+  if (!isPublic && !isOwner && !isAdmin) {
+    throw new ApiError(404, "Listing not found");
+  }
+
+  const [enriched] = await enrich([listing]);
+  return enriched;
+};
+
+export const listMyListings = async (userId) => {
+  const listings = await getCollection(LISTINGS)
+    .find({ sellerId: new ObjectId(userId) })
+    .sort({ createdAt: -1 })
+    .toArray();
+  return enrich(listings);
+};
+
+export const listAllListingsForModeration = async (status) => {
+  const filter = status ? { status } : {};
+  const listings = await getCollection(LISTINGS)
+    .find(filter)
+    .sort({ createdAt: -1 })
+    .toArray();
+  return enrich(listings);
+};
+
+export const createListing = async (userId, data) => {
+  const seller = await getApprovedSellerByUserId(userId);
+  if (!seller) {
+    throw new ApiError(403, "Only approved sellers can publish listings");
+  }
+
+  const category = await getCategoryById(data.categoryId.toString());
+  if (!category) throw new ApiError(400, "Selected category does not exist");
+
+  const now = new Date();
+  const doc = {
+    ...data,
+    sellerId: new ObjectId(userId),
+    sellerProfileId: seller._id,
+    status: "pending",
+    moderationReason: "",
+    reviewedBy: null,
+    reviewedAt: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const result = await getCollection(LISTINGS).insertOne(doc);
+  const [enriched] = await enrich([{ ...doc, _id: result.insertedId }]);
+  return enriched;
+};
+
+const assertOwnership = (listing, userId, isAdmin = false) => {
+  if (!listing) throw new ApiError(404, "Listing not found");
+  if (!isAdmin && listing.sellerId.toString() !== userId) {
+    throw new ApiError(403, "You do not own this listing");
+  }
+};
+
+export const updateListing = async (id, userId, data, isAdmin = false) => {
+  const listing = await findById(id);
+  assertOwnership(listing, userId, isAdmin);
+
+  if (data.categoryId) {
+    const category = await getCategoryById(data.categoryId.toString());
+    if (!category) throw new ApiError(400, "Selected category does not exist");
+  }
+
+  const updates = { ...data, updatedAt: new Date() };
+
+  // Content changes require re-moderation; availability-only toggles do not.
+  const contentFields = ["title", "description", "price", "categoryId", "condition", "images"];
+  if (!isAdmin && contentFields.some((field) => field in data) && listing.status === "approved") {
+    updates.status = "pending";
+    updates.moderationReason = "";
+  }
+
+  const updated = await getCollection(LISTINGS).findOneAndUpdate(
+    { _id: listing._id },
+    { $set: updates },
+    { returnDocument: "after" },
+  );
+  const [enriched] = await enrich([updated]);
+  return enriched;
+};
+
+export const deleteListing = async (id, userId, isAdmin = false) => {
+  const listing = await findById(id);
+  assertOwnership(listing, userId, isAdmin);
+  await getCollection(LISTINGS).deleteOne({ _id: listing._id });
+};
+
+export const moderateListing = async (id, adminId, { status, reason }) => {
+  const listing = await findById(id);
+  if (!listing) throw new ApiError(404, "Listing not found");
+
+  const updated = await getCollection(LISTINGS).findOneAndUpdate(
+    { _id: listing._id },
+    {
+      $set: {
+        status,
+        moderationReason: status === "rejected" ? reason : "",
+        reviewedBy: new ObjectId(adminId),
+        reviewedAt: new Date(),
+        updatedAt: new Date(),
+      },
+    },
+    { returnDocument: "after" },
+  );
+  const [enriched] = await enrich([updated]);
+  return enriched;
+};
+
+export const uploadImage = async (base64Image) => {
+  if (!config.imgbbApiKey) {
+    throw new ApiError(503, "Image upload is not configured (IMGBB_API_KEY missing)");
+  }
+
+  const match = base64Image.match(/^data:([^;]+);base64,(.+)$/);
+  const mimeType = match?.[1] || "image/jpeg";
+  const data = match?.[2] || base64Image;
+
+  if (!/^image\//.test(mimeType)) {
+    throw new ApiError(400, "Only image files are allowed");
+  }
+
+  const form = new FormData();
+  form.append("key", config.imgbbApiKey);
+  form.append("image", data);
+
+  const response = await fetch("https://api.imgbb.com/1/upload", { method: "POST", body: form });
+  const payload = await response.json().catch(() => null);
+
+  if (!response.ok || !payload?.success) {
+    throw new ApiError(502, payload?.error?.message || "Image upload failed");
+  }
+
+  return { url: payload.data.url, deleteUrl: payload.data.delete_url };
+};

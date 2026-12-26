@@ -17,6 +17,7 @@ const config = {
   dbName: required(process.env.DB_NAME, "DB_NAME"),
   jwtSecret: required(process.env.JWT_SECRET, "JWT_SECRET"),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
+  imgbbApiKey: process.env.IMGBB_API_KEY || "",
 };
 
 export default config;
