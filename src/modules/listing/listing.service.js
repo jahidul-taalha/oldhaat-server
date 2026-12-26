@@ -4,15 +4,22 @@ import { getCollection } from "../../config/database.js";
 import ApiError from "../../utils/ApiError.js";
 import { getCategoryById } from "../category/category.service.js";
 import { getApprovedSellerByUserId } from "../seller/seller.service.js";
+import { parsePublicListingQuery } from "./listing.validation.js";
 
 const LISTINGS = "listings";
 const CATEGORIES = "categories";
 const SELLERS = "sellers";
 
 export const ensureListingIndexes = async () => {
-  await getCollection(LISTINGS).createIndex({ sellerId: 1, createdAt: -1 });
-  await getCollection(LISTINGS).createIndex({ status: 1, availability: 1, createdAt: -1 });
-  await getCollection(LISTINGS).createIndex({ categoryId: 1 });
+  const col = getCollection(LISTINGS);
+  await Promise.all([
+    col.createIndex({ sellerId: 1, createdAt: -1 }),
+    col.createIndex({ status: 1, availability: 1, createdAt: -1 }),
+    col.createIndex({ status: 1, availability: 1, price: 1, createdAt: -1 }),
+    col.createIndex({ status: 1, availability: 1, categoryId: 1, createdAt: -1 }),
+    col.createIndex({ status: 1, availability: 1, condition: 1, createdAt: -1 }),
+    col.createIndex({ categoryId: 1 }),
+  ]);
 };
 
 const findById = async (id) => {
@@ -47,34 +54,59 @@ const enrich = async (listings) => {
 };
 
 export const listPublicListings = async (query = {}) => {
+  const { page, limit, search, categoryId, condition, minPrice, maxPrice, sort } =
+    parsePublicListingQuery(query);
+
   const filter = { status: "approved", availability: true };
 
-  if (typeof query.categoryId === "string" && ObjectId.isValid(query.categoryId)) {
-    filter.categoryId = new ObjectId(query.categoryId);
+  if (categoryId) {
+    filter.categoryId = new ObjectId(categoryId);
   }
-  if (typeof query.condition === "string" && query.condition.trim()) {
-    filter.condition = query.condition.trim().toLowerCase();
+  if (condition) {
+    filter.condition = condition;
   }
-  if (typeof query.search === "string" && query.search.trim()) {
-    const escaped = query.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (search) {
+    const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "i");
     filter.$or = [{ title: regex }, { description: regex }];
   }
+  if (minPrice !== undefined || maxPrice !== undefined) {
+    filter.price = {};
+    if (minPrice !== undefined) filter.price.$gte = minPrice;
+    if (maxPrice !== undefined) filter.price.$lte = maxPrice;
+  }
 
-  const limit = Math.min(Math.max(Number(query.limit) || 24, 1), 100);
-  const page = Math.max(Number(query.page) || 1, 1);
+  const sortMap = {
+    newest: { createdAt: -1, _id: -1 },
+    price_asc: { price: 1, createdAt: -1, _id: -1 },
+    price_desc: { price: -1, createdAt: -1, _id: -1 },
+  };
+  const sortBy = sortMap[sort];
 
   const [listings, total] = await Promise.all([
     getCollection(LISTINGS)
       .find(filter)
-      .sort({ createdAt: -1 })
+      .sort(sortBy)
       .skip((page - 1) * limit)
       .limit(limit)
       .toArray(),
     getCollection(LISTINGS).countDocuments(filter),
   ]);
 
-  return { items: await enrich(listings), total, page, limit };
+  const totalPages = Math.max(Math.ceil(total / limit), 1);
+
+  return {
+    items: await enrich(listings),
+    meta: {
+      total,
+      page,
+      limit,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+      sort,
+    },
+  };
 };
 
 export const getListingById = async (id, viewer = null) => {

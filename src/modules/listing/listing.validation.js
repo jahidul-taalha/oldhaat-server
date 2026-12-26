@@ -3,6 +3,7 @@ import ApiError from "../../utils/ApiError.js";
 
 export const CONDITIONS = ["new", "like-new", "good", "fair", "for-parts"];
 export const LISTING_STATUSES = ["pending", "approved", "rejected"];
+export const SORT_OPTIONS = ["newest", "price_asc", "price_desc"];
 
 const isHttpUrl = (value) => /^https?:\/\/\S+$/i.test(value);
 
@@ -116,4 +117,67 @@ export const validateImageUpload = (body) => {
     throw new ApiError(400, "Image must be under 6 MB");
   }
   return { image };
+};
+export const parsePublicListingQuery = (query = {}) => {
+  const errors = [];
+
+  const page = query.page === undefined ? 1 : Number(query.page);
+  if (!Number.isInteger(page) || page < 1 || page > 10000) {
+    errors.push("page must be an integer between 1 and 10000");
+  }
+
+  const limit = query.limit === undefined ? 12 : Number(query.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    errors.push("limit must be an integer between 1 and 50");
+  }
+
+  const search = typeof query.search === "string" ? query.search.trim() : "";
+  if (search.length > 100) {
+    errors.push("search must be at most 100 characters");
+  }
+
+  const categoryId = typeof query.categoryId === "string" ? query.categoryId.trim() : "";
+  if (categoryId && !ObjectId.isValid(categoryId)) {
+    errors.push("categoryId is invalid");
+  }
+
+  const condition = typeof query.condition === "string" ? query.condition.trim().toLowerCase() : "";
+  if (condition && !CONDITIONS.includes(condition)) {
+    errors.push("condition is invalid");
+  }
+
+  const minPriceRaw = query.minPrice;
+  const maxPriceRaw = query.maxPrice;
+  const minPrice = minPriceRaw === undefined || minPriceRaw === "" ? undefined : Number(minPriceRaw);
+  const maxPrice = maxPriceRaw === undefined || maxPriceRaw === "" ? undefined : Number(maxPriceRaw);
+
+  if (minPrice !== undefined && (!Number.isFinite(minPrice) || minPrice < 0)) {
+    errors.push("minPrice must be a non-negative number");
+  }
+  if (maxPrice !== undefined && (!Number.isFinite(maxPrice) || maxPrice < 0)) {
+    errors.push("maxPrice must be a non-negative number");
+  }
+  if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
+    errors.push("minPrice cannot be greater than maxPrice");
+  }
+
+  const sort = typeof query.sort === "string" && query.sort.trim() ? query.sort.trim() : "newest";
+  if (!SORT_OPTIONS.includes(sort)) {
+    errors.push("sort is invalid");
+  }
+
+  if (errors.length > 0) {
+    throw new ApiError(400, "Invalid query parameters", errors);
+  }
+
+  return {
+    page,
+    limit,
+    search,
+    categoryId,
+    condition,
+    minPrice,
+    maxPrice,
+    sort,
+  };
 };
