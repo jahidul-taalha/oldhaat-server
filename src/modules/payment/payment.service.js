@@ -10,6 +10,33 @@ import {
   markOrderPaymentFailed,
 } from "../order/order.service.js";
 
+const getClientBaseUrl = () => {
+  const raw = (config.clientUrl || "").trim();
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new ApiError(500, "Stripe checkout is not configured correctly: CLIENT_URL must be a valid absolute http(s) URL");
+  }
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw new ApiError(500, "Stripe checkout is not configured correctly: CLIENT_URL must use http or https");
+  }
+  return url.origin;
+};
+
+const toAbsoluteHttpUrl = (value) => {
+  if (typeof value !== "string") return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (!["http:", "https:"].includes(url.protocol)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+};
+
 export const createCheckoutSession = async (user, { listingId }) => {
   if (user.role !== "buyer") {
     throw new ApiError(403, "Only buyers can create checkout sessions");
@@ -20,6 +47,7 @@ export const createCheckoutSession = async (user, { listingId }) => {
     throw new ApiError(503, "Stripe is not configured (STRIPE_SECRET_KEY missing)");
   }
 
+  const clientBaseUrl = getClientBaseUrl();
   const order = await createOrderForListing(user.id, listingId);
 
   if (order.status === "paid") {
@@ -29,6 +57,7 @@ export const createCheckoutSession = async (user, { listingId }) => {
   // Reuse an existing open checkout session is not reliable without retrieving it; create a new one.
   let session;
   try {
+    const imageUrl = toAbsoluteHttpUrl(order.listingSnapshot?.image);
     session = await stripe.checkout.sessions.create({
       mode: "payment",
       line_items: [
@@ -40,13 +69,13 @@ export const createCheckoutSession = async (user, { listingId }) => {
             product_data: {
               name: order.listingSnapshot?.title || "OldHaat listing",
               description: `Condition: ${order.listingSnapshot?.condition || "used"}`,
-              ...(order.listingSnapshot?.image ? { images: [order.listingSnapshot.image] } : {}),
+              ...(imageUrl ? { images: [imageUrl] } : {}),
             },
           },
         },
       ],
-      success_url: `${config.clientUrl}/checkout/success?orderId=${order._id.toString()}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${config.clientUrl}/checkout/cancel?orderId=${order._id.toString()}`,
+      success_url: `${clientBaseUrl}/checkout/success?orderId=${order._id.toString()}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${clientBaseUrl}/checkout/cancel?orderId=${order._id.toString()}`,
       client_reference_id: order._id.toString(),
       metadata: {
         orderId: order._id.toString(),
@@ -55,7 +84,8 @@ export const createCheckoutSession = async (user, { listingId }) => {
       },
     });
   } catch (error) {
-    throw new ApiError(502, `Stripe checkout session could not be created: ${error.message}`);
+    const message = error?.message || "Unknown Stripe error";
+    throw new ApiError(502, `Stripe checkout session could not be created: ${message}`);
   }
 
   await attachStripeSession(order._id.toString(), {
