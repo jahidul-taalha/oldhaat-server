@@ -8,6 +8,7 @@ import listingRoutes from "../modules/listing/listing.routes.js";
 import orderRoutes from "../modules/order/order.routes.js";
 import paymentRoutes from "../modules/payment/payment.routes.js";
 import reviewRoutes from "../modules/review/review.routes.js";
+import aiRoutes from "../modules/ai/ai.routes.js";
 
 const router = Router();
 
@@ -42,5 +43,6 @@ router.use("/listings", listingRoutes);
 router.use("/orders", orderRoutes);
 router.use("/payments", paymentRoutes);
 router.use("/reviews", reviewRoutes);
+router.use("/ai", aiRoutes);
 
 export default router;
