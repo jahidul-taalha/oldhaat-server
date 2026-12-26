@@ -1,12 +1,14 @@
 import app from "./app/app.js";
 import { closeDB, connectDB } from "./config/database.js";
 import config from "./config/env.js";
+import { ensureUserIndexes } from "./modules/user/user.service.js";
 
 let server;
 
 const startServer = async () => {
   try {
     await connectDB();
+    await ensureUserIndexes();
 
     server = app.listen(config.port, () => {
       console.log(`Server running on port ${config.port} (${config.nodeEnv})`);

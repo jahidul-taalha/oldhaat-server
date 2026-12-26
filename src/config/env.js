@@ -15,6 +15,8 @@ const config = {
   clientUrl: process.env.CLIENT_URL || "http://localhost:3000",
   mongoUri: required(process.env.MONGODB_URI, "MONGODB_URI"),
   dbName: required(process.env.DB_NAME, "DB_NAME"),
+  jwtSecret: required(process.env.JWT_SECRET, "JWT_SECRET"),
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
 };
 
 export default config;
