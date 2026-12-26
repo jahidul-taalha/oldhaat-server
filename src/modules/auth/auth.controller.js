@@ -1,4 +1,4 @@
-import catchAsync from "../../utils/catchAsync.js";
+﻿import catchAsync from "../../utils/catchAsync.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import * as authService from "./auth.service.js";
 
@@ -10,6 +10,11 @@ export const register = catchAsync(async (req, res) => {
 export const login = catchAsync(async (req, res) => {
   const result = await authService.login(req.body);
   res.status(200).json(new ApiResponse(200, result, "Login successful"));
+});
+
+export const google = catchAsync(async (req, res) => {
+  const result = await authService.loginWithGoogle(req.body);
+  res.status(200).json(new ApiResponse(200, result, "Google sign-in successful"));
 });
 
 export const getMe = catchAsync(async (req, res) => {

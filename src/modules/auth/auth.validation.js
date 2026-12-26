@@ -1,4 +1,4 @@
-import ApiError from "../../utils/ApiError.js";
+﻿import ApiError from "../../utils/ApiError.js";
 
 const isEmail = (value) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
@@ -36,4 +36,12 @@ export const validateLogin = (body) => {
   }
 
   return { email, password };
+};
+
+export const validateGoogleAuth = (body) => {
+  const credential = typeof body?.credential === "string" ? body.credential.trim() : "";
+  if (!credential) {
+    throw new ApiError(400, "Google credential is required");
+  }
+  return { credential };
 };
