@@ -9,6 +9,7 @@ import orderRoutes from "../modules/order/order.routes.js";
 import paymentRoutes from "../modules/payment/payment.routes.js";
 import reviewRoutes from "../modules/review/review.routes.js";
 import aiRoutes from "../modules/ai/ai.routes.js";
+import dashboardRoutes from "../modules/dashboard/dashboard.routes.js";
 
 const router = Router();
 
@@ -44,5 +45,6 @@ router.use("/orders", orderRoutes);
 router.use("/payments", paymentRoutes);
 router.use("/reviews", reviewRoutes);
 router.use("/ai", aiRoutes);
+router.use("/dashboard", dashboardRoutes);
 
 export default router;
