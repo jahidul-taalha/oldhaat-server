@@ -5,6 +5,8 @@ import { ensureUserIndexes } from "./modules/user/user.service.js";
 import { ensureSellerIndexes } from "./modules/seller/seller.service.js";
 import { ensureCategoryIndexes } from "./modules/category/category.service.js";
 import { ensureListingIndexes } from "./modules/listing/listing.service.js";
+import { ensureOrderIndexes } from "./modules/order/order.service.js";
+import { ensureReviewIndexes } from "./modules/review/review.service.js";
 
 let server;
 
@@ -16,6 +18,8 @@ const startServer = async () => {
       ensureSellerIndexes(),
       ensureCategoryIndexes(),
       ensureListingIndexes(),
+      ensureOrderIndexes(),
+      ensureReviewIndexes(),
     ]);
 
     server = app.listen(config.port, () => {

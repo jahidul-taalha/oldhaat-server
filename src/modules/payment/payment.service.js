@@ -1,0 +1,165 @@
+﻿import config from "../../config/env.js";
+import ApiError from "../../utils/ApiError.js";
+import { getStripe } from "./stripe.js";
+import {
+  attachStripeSession,
+  createOrderForListing,
+  findOrderByStripeSessionId,
+  getOrderByIdForUser,
+  markOrderPaid,
+  markOrderPaymentFailed,
+} from "../order/order.service.js";
+
+export const createCheckoutSession = async (user, { listingId }) => {
+  if (user.role !== "buyer") {
+    throw new ApiError(403, "Only buyers can create checkout sessions");
+  }
+
+  const stripe = getStripe();
+  if (!stripe) {
+    throw new ApiError(503, "Stripe is not configured (STRIPE_SECRET_KEY missing)");
+  }
+
+  const order = await createOrderForListing(user.id, listingId);
+
+  if (order.status === "paid") {
+    throw new ApiError(409, "This order is already paid");
+  }
+
+  // Reuse an existing open checkout session is not reliable without retrieving it; create a new one.
+  let session;
+  try {
+    session = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: [
+        {
+          quantity: 1,
+          price_data: {
+            currency: order.currency || "usd",
+            unit_amount: Math.round(order.amount * 100),
+            product_data: {
+              name: order.listingSnapshot?.title || "OldHaat listing",
+              description: `Condition: ${order.listingSnapshot?.condition || "used"}`,
+              ...(order.listingSnapshot?.image ? { images: [order.listingSnapshot.image] } : {}),
+            },
+          },
+        },
+      ],
+      success_url: `${config.clientUrl}/checkout/success?orderId=${order._id.toString()}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${config.clientUrl}/checkout/cancel?orderId=${order._id.toString()}`,
+      client_reference_id: order._id.toString(),
+      metadata: {
+        orderId: order._id.toString(),
+        listingId: order.listingId.toString(),
+        buyerId: order.buyerId.toString(),
+      },
+    });
+  } catch (error) {
+    throw new ApiError(502, `Stripe checkout session could not be created: ${error.message}`);
+  }
+
+  await attachStripeSession(order._id.toString(), {
+    sessionId: session.id,
+    paymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
+  });
+
+  return { orderId: order._id, sessionId: session.id, url: session.url };
+};
+
+export const handleStripeWebhook = async ({ rawBody, signature }) => {
+  const stripe = getStripe();
+  if (!stripe) {
+    throw new ApiError(503, "Stripe is not configured");
+  }
+  if (!config.stripeWebhookSecret) {
+    throw new ApiError(503, "Stripe webhook secret is not configured");
+  }
+  if (!signature) {
+    throw new ApiError(400, "Missing Stripe signature");
+  }
+
+  let event;
+  try {
+    event = stripe.webhooks.constructEvent(rawBody, signature, config.stripeWebhookSecret);
+  } catch (error) {
+    throw new ApiError(400, `Webhook signature verification failed: ${error.message}`);
+  }
+
+  const object = event.data?.object;
+
+  if (event.type === "checkout.session.completed") {
+    const session = object;
+    const orderId = session?.metadata?.orderId || session?.client_reference_id;
+    if (orderId) {
+      const isPaid = session.payment_status === "paid";
+      if (isPaid) {
+        await markOrderPaid({
+          orderId,
+          sessionId: session.id,
+          paymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
+          eventId: event.id,
+        });
+      } else {
+        // unpaid but completed event (e.g. async) - record event, don't mark paid
+        const order = await findOrderByStripeSessionId(session.id);
+        if (order && !order.stripeEventIds?.includes(event.id)) {
+          // no-op state change; rely on async_payment_succeeded
+        }
+      }
+    }
+  }
+
+  if (event.type === "checkout.session.async_payment_succeeded") {
+    const session = object;
+    const orderId = session?.metadata?.orderId || session?.client_reference_id;
+    if (orderId) {
+      await markOrderPaid({
+        orderId,
+        sessionId: session.id,
+        paymentIntentId: typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
+        eventId: event.id,
+      });
+    }
+  }
+
+  if (event.type === "checkout.session.expired") {
+    const session = object;
+    const orderId = session?.metadata?.orderId || session?.client_reference_id;
+    if (orderId) {
+      await markOrderPaymentFailed({
+        orderId,
+        sessionId: session.id,
+        eventId: event.id,
+        reason: "expired",
+      });
+    }
+  }
+
+  if (event.type === "checkout.session.async_payment_failed") {
+    const session = object;
+    const orderId = session?.metadata?.orderId || session?.client_reference_id;
+    if (orderId) {
+      await markOrderPaymentFailed({
+        orderId,
+        sessionId: session.id,
+        eventId: event.id,
+        reason: "payment_failed",
+      });
+    }
+  }
+
+  return { received: true, type: event.type, id: event.id };
+};
+
+export const getCheckoutStatus = async (user, orderId) => {
+  const order = await getOrderByIdForUser(orderId, user);
+  return {
+    orderId: order._id,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    amount: order.amount,
+    currency: order.currency,
+    listing: order.listingSnapshot,
+    paidAt: order.paidAt,
+  };
+};

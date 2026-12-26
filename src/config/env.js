@@ -18,6 +18,8 @@ const config = {
   jwtSecret: required(process.env.JWT_SECRET, "JWT_SECRET"),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || "7d",
   imgbbApiKey: process.env.IMGBB_API_KEY || "",
+  stripeSecretKey: process.env.STRIPE_SECRET_KEY || "",
+  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || "",
 };
 
 export default config;

@@ -3,6 +3,7 @@ import express from "express";
 import config from "../config/env.js";
 import { errorHandler, notFound } from "../middlewares/error.middleware.js";
 import routes from "../routes/index.js";
+import paymentWebhookRoutes from "../modules/payment/payment.webhook.routes.js";
 
 const app = express();
 
@@ -12,6 +13,10 @@ app.use(
     credentials: true,
   }),
 );
+
+// Stripe webhook must receive the raw request body for signature verification.
+app.use("/api/payments", paymentWebhookRoutes);
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
