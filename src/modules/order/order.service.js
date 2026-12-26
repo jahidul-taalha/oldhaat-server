@@ -100,7 +100,7 @@ export const createOrderForListing = async (buyerId, listingId) => {
       condition: listing.condition,
     },
     amount: listing.price,
-    currency: "usd",
+    currency: "bdt",
     status: "pending_payment",
     paymentStatus: "unpaid",
     stripeSessionId: null,

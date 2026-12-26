@@ -54,7 +54,18 @@ export const getAdminDashboard = async () => {
     usersCol.find({}, { ...safeUserProjection, sort: { createdAt: -1 }, limit: 8 }).toArray(),
     sellersCol.find({}, { sort: { createdAt: -1 }, limit: 8 }).toArray(),
     listingsCol.find({}, { sort: { createdAt: -1 }, limit: 8 }).toArray(),
-    ordersCol.find({}, { sort: { createdAt: -1 }, limit: 8 }).toArray(),
+    ordersCol.aggregate([
+      { $sort: { createdAt: -1 } },
+      { $limit: 8 },
+      { $lookup: { from: "users", localField: "buyerId", foreignField: "_id", as: "buyer" } },
+      { $lookup: { from: "users", localField: "sellerId", foreignField: "_id", as: "seller" } },
+      { $addFields: {
+          buyerName: { $ifNull: [{ $arrayElemAt: ["$buyer.name", 0] }, ""] },
+          buyerEmail: { $ifNull: [{ $arrayElemAt: ["$buyer.email", 0] }, ""] },
+          sellerName: { $ifNull: [{ $arrayElemAt: ["$seller.name", 0] }, ""] },
+      } },
+      { $project: { buyer: 0, seller: 0 } },
+    ]).toArray(),
   ]);
 
   const revenue = revenueAgg[0] || { totalRevenue: 0, paidOrders: 0 };

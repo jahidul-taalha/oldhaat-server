@@ -64,7 +64,7 @@ export const createCheckoutSession = async (user, { listingId }) => {
         {
           quantity: 1,
           price_data: {
-            currency: order.currency || "usd",
+            currency: (order.currency || "bdt").toLowerCase(),
             unit_amount: Math.round(order.amount * 100),
             product_data: {
               name: order.listingSnapshot?.title || "OldHaat listing",
