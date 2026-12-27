@@ -38,6 +38,17 @@ const validateListingFields = (body, partial = false) => {
     }
   }
 
+  if (body?.quantity !== undefined || !partial) {
+    const quantity = Number(body?.quantity);
+    if (!Number.isInteger(quantity) || quantity < 0 || quantity > 100000) {
+      errors.push("Quantity must be a whole number between 0 and 100000");
+    } else if (!partial && quantity < 1) {
+      errors.push("Quantity must be at least 1 for a new listing");
+    } else {
+      data.quantity = quantity;
+    }
+  }
+
   if (body?.categoryId !== undefined || !partial) {
     const categoryId = typeof body?.categoryId === "string" ? body.categoryId.trim() : "";
     if (!ObjectId.isValid(categoryId)) {
@@ -118,6 +129,7 @@ export const validateImageUpload = (body) => {
   }
   return { image };
 };
+
 export const parsePublicListingQuery = (query = {}) => {
   const errors = [];
 

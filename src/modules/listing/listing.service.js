@@ -22,6 +22,23 @@ export const ensureListingIndexes = async () => {
   ]);
 };
 
+const normalizeQuantity = (listing) => {
+  if (typeof listing?.quantity === "number" && Number.isFinite(listing.quantity)) {
+    return Math.max(0, Math.floor(listing.quantity));
+  }
+  // Backward compatibility for legacy listings without quantity.
+  return listing?.availability ? 1 : 0;
+};
+
+const withComputedFields = (listing) => {
+  const quantity = normalizeQuantity(listing);
+  return {
+    ...listing,
+    quantity,
+    availability: quantity > 0 && listing.status === "approved" ? true : Boolean(listing.availability && quantity > 0),
+  };
+};
+
 const findById = async (id) => {
   if (!ObjectId.isValid(id)) return null;
   return getCollection(LISTINGS).findOne({ _id: new ObjectId(id) });
@@ -32,32 +49,47 @@ const enrich = async (listings) => {
 
   const categoryIds = [...new Set(listings.map((l) => l.categoryId?.toString()).filter(Boolean))]
     .map((id) => new ObjectId(id));
-  const sellerIds = [...new Set(listings.map((l) => l.sellerId?.toString()).filter(Boolean))]
+
+  const sellerProfileIds = [...new Set(listings.map((l) => l.sellerProfileId?.toString()).filter(Boolean))]
+    .map((id) => new ObjectId(id));
+  const sellerUserIds = [...new Set(listings.map((l) => l.sellerId?.toString()).filter(Boolean))]
     .map((id) => new ObjectId(id));
 
+  const sellerQueryOr = [];
+  if (sellerProfileIds.length > 0) sellerQueryOr.push({ _id: { $in: sellerProfileIds } });
+  if (sellerUserIds.length > 0) sellerQueryOr.push({ userId: { $in: sellerUserIds } });
+
   const [categories, sellers] = await Promise.all([
-    getCollection(CATEGORIES).find({ _id: { $in: categoryIds } }).toArray(),
-    getCollection(SELLERS).find({ _id: { $in: sellerIds } }).toArray(),
+    categoryIds.length ? getCollection(CATEGORIES).find({ _id: { $in: categoryIds } }).toArray() : [],
+    sellerQueryOr.length ? getCollection(SELLERS).find({ $or: sellerQueryOr }).toArray() : [],
   ]);
 
   const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
-  const sellerMap = new Map(sellers.map((s) => [s._id.toString(), s]));
+  const sellerById = new Map(sellers.map((s) => [s._id.toString(), s]));
+  const sellerByUserId = new Map(sellers.map((s) => [s.userId?.toString(), s]));
 
-  return listings.map((listing) => ({
-    ...listing,
-    category: categoryMap.get(listing.categoryId?.toString()) || null,
-    seller: (() => {
-      const s = sellerMap.get(listing.sellerId?.toString());
-      return s ? { id: s._id, shopName: s.shopName, location: s.location || "" } : null;
-    })(),
-  }));
+  return listings.map((raw) => {
+    const listing = withComputedFields(raw);
+    const seller = sellerById.get(listing.sellerProfileId?.toString()) || sellerByUserId.get(listing.sellerId?.toString()) || null;
+    return {
+      ...listing,
+      category: categoryMap.get(listing.categoryId?.toString()) || null,
+      seller: seller ? { id: seller._id, shopName: seller.shopName, location: seller.location || "" } : null,
+    };
+  });
 };
 
 export const listPublicListings = async (query = {}) => {
   const { page, limit, search, categoryId, condition, minPrice, maxPrice, sort } =
     parsePublicListingQuery(query);
 
-  const filter = { status: "approved", availability: true };
+  const filter = {
+    status: "approved",
+    $or: [
+      { quantity: { $gt: 0 } },
+      { quantity: { $exists: false }, availability: true },
+    ],
+  };
 
   if (categoryId) {
     filter.categoryId = new ObjectId(categoryId);
@@ -68,7 +100,7 @@ export const listPublicListings = async (query = {}) => {
   if (search) {
     const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const regex = new RegExp(escaped, "i");
-    filter.$or = [{ title: regex }, { description: regex }];
+    filter.$and = [...(filter.$and || []), { $or: [{ title: regex }, { description: regex }] }];
   }
   if (minPrice !== undefined || maxPrice !== undefined) {
     filter.price = {};
@@ -113,11 +145,12 @@ export const getListingById = async (id, viewer = null) => {
   const listing = await findById(id);
   if (!listing) throw new ApiError(404, "Listing not found");
 
-  const isPublic = listing.status === "approved" && listing.availability;
   const isOwner = viewer && listing.sellerId.toString() === viewer.id;
   const isAdmin = viewer?.role === "admin";
+  const isApproved = listing.status === "approved";
 
-  if (!isPublic && !isOwner && !isAdmin) {
+  // Approved listings remain viewable (including out-of-stock) so order history links work.
+  if (!isApproved && !isOwner && !isAdmin) {
     throw new ApiError(404, "Listing not found");
   }
 
@@ -152,8 +185,11 @@ export const createListing = async (userId, data) => {
   if (!category) throw new ApiError(400, "Selected category does not exist");
 
   const now = new Date();
+  const quantity = typeof data.quantity === "number" ? data.quantity : 1;
   const doc = {
     ...data,
+    quantity,
+    availability: quantity > 0,
     sellerId: new ObjectId(userId),
     sellerProfileId: seller._id,
     status: "pending",
@@ -187,7 +223,12 @@ export const updateListing = async (id, userId, data, isAdmin = false) => {
 
   const updates = { ...data, updatedAt: new Date() };
 
-  // Content changes require re-moderation; availability-only toggles do not.
+  if ("quantity" in updates) {
+    updates.quantity = Math.max(0, Math.floor(Number(updates.quantity)));
+    updates.availability = updates.quantity > 0;
+  }
+
+  // Content changes require re-moderation; availability/quantity-only toggles do not.
   const contentFields = ["title", "description", "price", "categoryId", "condition", "images"];
   if (!isAdmin && contentFields.some((field) => field in data) && listing.status === "approved") {
     updates.status = "pending";
@@ -213,6 +254,7 @@ export const moderateListing = async (id, adminId, { status, reason }) => {
   const listing = await findById(id);
   if (!listing) throw new ApiError(404, "Listing not found");
 
+  const quantity = normalizeQuantity(listing);
   const updated = await getCollection(LISTINGS).findOneAndUpdate(
     { _id: listing._id },
     {
@@ -222,6 +264,9 @@ export const moderateListing = async (id, adminId, { status, reason }) => {
         reviewedBy: new ObjectId(adminId),
         reviewedAt: new Date(),
         updatedAt: new Date(),
+        // Keep availability consistent with stock for approved listings.
+        availability: status === "approved" ? quantity > 0 : listing.availability,
+        quantity,
       },
     },
     { returnDocument: "after" },

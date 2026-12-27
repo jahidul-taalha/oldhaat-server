@@ -37,7 +37,7 @@ const toAbsoluteHttpUrl = (value) => {
   }
 };
 
-export const createCheckoutSession = async (user, { listingId }) => {
+export const createCheckoutSession = async (user, { listingId, quantity = 1 }) => {
   if (user.role !== "buyer") {
     throw new ApiError(403, "Only buyers can create checkout sessions");
   }
@@ -48,9 +48,9 @@ export const createCheckoutSession = async (user, { listingId }) => {
   }
 
   const clientBaseUrl = getClientBaseUrl();
-  const order = await createOrderForListing(user.id, listingId);
+  const order = await createOrderForListing(user.id, listingId, quantity);
 
-  if (order.status === "paid") {
+  if (order.status === "paid" || order.paymentStatus === "paid") {
     throw new ApiError(409, "This order is already paid");
   }
 
@@ -58,14 +58,15 @@ export const createCheckoutSession = async (user, { listingId }) => {
   let session;
   try {
     const imageUrl = toAbsoluteHttpUrl(order.listingSnapshot?.image);
+    const unitAmount = Math.round(Number(order.unitPrice ?? order.amount) * 100);
     session = await stripe.checkout.sessions.create({
       mode: "payment",
       line_items: [
         {
-          quantity: 1,
+          quantity: Number(order.quantity || 1),
           price_data: {
             currency: (order.currency || "bdt").toLowerCase(),
-            unit_amount: Math.round(order.amount * 100),
+            unit_amount: unitAmount,
             product_data: {
               name: order.listingSnapshot?.title || "OldHaat listing",
               description: `Condition: ${order.listingSnapshot?.condition || "used"}`,
@@ -81,9 +82,21 @@ export const createCheckoutSession = async (user, { listingId }) => {
         orderId: order._id.toString(),
         listingId: order.listingId.toString(),
         buyerId: order.buyerId.toString(),
+        quantity: String(order.quantity || 1),
       },
     });
   } catch (error) {
+    // Release reserved inventory if checkout session could not be created.
+    try {
+      await markOrderPaymentFailed({
+        orderId: order._id.toString(),
+        sessionId: null,
+        eventId: null,
+        reason: "payment_failed",
+      });
+    } catch {
+      // preserve original Stripe error
+    }
     const message = error?.message || "Unknown Stripe error";
     throw new ApiError(502, `Stripe checkout session could not be created: ${message}`);
   }
@@ -189,6 +202,7 @@ export const getCheckoutStatus = async (user, orderId) => {
     paymentStatus: order.paymentStatus,
     amount: order.amount,
     currency: order.currency,
+    quantity: order.quantity || 1,
     listing: order.listingSnapshot,
     paidAt: order.paidAt,
   };
