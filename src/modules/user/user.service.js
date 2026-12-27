@@ -92,3 +92,41 @@ export const getPublicProfile = async (id) => {
   }
   return sanitizeUser(user);
 };
+
+const LISTINGS = "listings";
+
+export const getWishlist = async (userId) => {
+  const user = await findUserById(userId);
+  if (!user) throw new ApiError(404, "User not found");
+  const ids = Array.isArray(user.wishlist) ? user.wishlist.filter((id) => ObjectId.isValid(id)) : [];
+  if (ids.length === 0) return [];
+  const listings = await getCollection(LISTINGS).find({ _id: { $in: ids } }).toArray();
+  const map = new Map(listings.map((l) => [l._id.toString(), l]));
+  // preserve order, skip missing listings
+  return ids.map((id) => map.get(id.toString())).filter(Boolean).map((l) => ({
+    ...l,
+    quantity: typeof l.quantity === "number" ? l.quantity : (l.availability ? 1 : 0),
+  }));
+};
+
+export const addToWishlist = async (userId, listingId) => {
+  if (!ObjectId.isValid(listingId)) throw new ApiError(400, "Invalid listing ID");
+  const listing = await getCollection(LISTINGS).findOne({ _id: new ObjectId(listingId) });
+  if (!listing) throw new ApiError(404, "Listing not found");
+  const userOid = new ObjectId(userId);
+  await getCollection(USERS).updateOne(
+    { _id: userOid },
+    { $addToSet: { wishlist: listing._id }, $set: { updatedAt: new Date() } },
+  );
+  return { listingId: listing._id.toString(), saved: true };
+};
+
+export const removeFromWishlist = async (userId, listingId) => {
+  if (!ObjectId.isValid(listingId)) throw new ApiError(400, "Invalid listing ID");
+  const userOid = new ObjectId(userId);
+  await getCollection(USERS).updateOne(
+    { _id: userOid },
+    { $pull: { wishlist: new ObjectId(listingId) }, $set: { updatedAt: new Date() } },
+  );
+  return { listingId: String(listingId), saved: false };
+};
