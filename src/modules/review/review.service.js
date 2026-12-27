@@ -1,4 +1,4 @@
-﻿import { ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
 import { getCollection } from "../../config/database.js";
 import ApiError from "../../utils/ApiError.js";
 import { getPaidOrderForBuyerAndListing } from "../order/order.service.js";
@@ -79,4 +79,26 @@ export const getListingRatingSummary = async (listingId) => {
     averageRating: row ? Math.round(row.averageRating * 10) / 10 : 0,
     count: row ? row.count : 0,
   };
+};
+
+export const listAllReviewsForAdmin = async () => {
+  return getCollection(REVIEWS).aggregate([
+    { $sort: { createdAt: -1 } },
+    { $limit: 200 },
+    { $lookup: { from: "listings", localField: "listingId", foreignField: "_id", as: "listing" } },
+    { $lookup: { from: "users", localField: "buyerId", foreignField: "_id", as: "buyer" } },
+    { $addFields: {
+      listingTitle: { $ifNull: [{ $arrayElemAt: ["$listing.title", 0] }, ""] },
+      buyerName: { $ifNull: [{ $arrayElemAt: ["$buyer.name", 0] }, ""] },
+      buyerEmail: { $ifNull: [{ $arrayElemAt: ["$buyer.email", 0] }, ""] },
+    } },
+    { $project: { listing: 0, buyer: 0 } },
+  ]).toArray();
+};
+
+export const deleteReviewByAdmin = async (reviewId) => {
+  const _id = toId(reviewId, "reviewId");
+  const result = await getCollection(REVIEWS).deleteOne({ _id });
+  if (result.deletedCount === 0) throw new ApiError(404, "Review not found");
+  return { _id: reviewId };
 };

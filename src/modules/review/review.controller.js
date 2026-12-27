@@ -18,3 +18,13 @@ export const listForListing = catchAsync(async (req, res) => {
   ]);
   res.status(200).json(new ApiResponse(200, { reviews, summary }, "Reviews fetched"));
 });
+
+export const listAdmin = catchAsync(async (_req, res) => {
+  const reviews = await reviewService.listAllReviewsForAdmin();
+  res.status(200).json(new ApiResponse(200, reviews, "Reviews fetched"));
+});
+
+export const removeAdmin = catchAsync(async (req, res) => {
+  const result = await reviewService.deleteReviewByAdmin(req.params.id);
+  res.status(200).json(new ApiResponse(200, result, "Review removed"));
+});

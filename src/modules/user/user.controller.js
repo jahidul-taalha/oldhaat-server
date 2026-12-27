@@ -38,3 +38,22 @@ export const removeMyWishlist = catchAsync(async (req, res) => {
   const result = await userService.removeFromWishlist(req.user.id, req.params.listingId);
   res.status(200).json(new ApiResponse(200, result, "Removed from wishlist"));
 });
+
+export const listUsersAdmin = catchAsync(async (req, res) => {
+  if (req.user.role !== "admin") {
+    res.status(403).json(new ApiResponse(403, null, "Admin access required"));
+    return;
+  }
+  const users = await userService.listUsersForAdmin({ search: req.query.search || "" });
+  res.status(200).json(new ApiResponse(200, users, "Users fetched"));
+});
+
+export const setUserBlocked = catchAsync(async (req, res) => {
+  if (req.user.role !== "admin") {
+    res.status(403).json(new ApiResponse(403, null, "Admin access required"));
+    return;
+  }
+  const blocked = Boolean(req.body?.blocked);
+  const user = await userService.setUserBlocked({ actorId: req.user.id, targetUserId: req.params.id, blocked });
+  res.status(200).json(new ApiResponse(200, user, blocked ? "User blocked" : "User unblocked"));
+});

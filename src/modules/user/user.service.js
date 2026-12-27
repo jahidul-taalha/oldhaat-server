@@ -130,3 +130,36 @@ export const removeFromWishlist = async (userId, listingId) => {
   );
   return { listingId: String(listingId), saved: false };
 };
+export const listUsersForAdmin = async ({ search = "" } = {}) => {
+  const filter = {};
+  const q = String(search || "").trim();
+  if (q) {
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    filter.$or = [{ name: regex }, { email: regex }];
+  }
+  const users = await getCollection(USERS)
+    .find(filter, { projection: { password: 0, wishlist: 0 } })
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .toArray();
+  return users.map((u) => ({ ...u, isBlocked: Boolean(u.isBlocked) }));
+};
+
+export const setUserBlocked = async ({ actorId, targetUserId, blocked }) => {
+  if (!ObjectId.isValid(targetUserId)) throw new ApiError(400, "Invalid user ID");
+  if (actorId === String(targetUserId)) {
+    throw new ApiError(400, "You cannot block your own account");
+  }
+  const target = await findUserById(targetUserId);
+  if (!target) throw new ApiError(404, "User not found");
+  if (target.role === "admin") {
+    throw new ApiError(400, "Admin accounts cannot be blocked here");
+  }
+  const updated = await getCollection(USERS).findOneAndUpdate(
+    { _id: target._id },
+    { $set: { isBlocked: Boolean(blocked), updatedAt: new Date() } },
+    { returnDocument: "after", projection: { password: 0, wishlist: 0 } },
+  );
+  return { ...updated, isBlocked: Boolean(updated?.isBlocked) };
+};

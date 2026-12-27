@@ -27,11 +27,16 @@ export const authenticate = async (req, _res, next) => {
       throw new ApiError(401, "User no longer exists");
     }
 
+    if (user.isBlocked) {
+      throw new ApiError(403, "Your account has been blocked. Please contact support.");
+    }
+
     req.user = {
       id: user._id.toString(),
       role: user.role,
       email: user.email,
       name: user.name,
+      isBlocked: Boolean(user.isBlocked),
     };
 
     next();
