@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import { authenticate } from "../../middlewares/auth.middleware.js";
 import { authorize } from "../../middlewares/role.middleware.js";
 import { validate } from "../../middlewares/validate.middleware.js";
@@ -15,5 +15,6 @@ router.get("/seller", authorize("seller", "admin"), orderController.getSellerOrd
 router.get("/admin", authorize("admin"), orderController.listAll);
 router.get("/:id", orderController.getById);
 router.patch("/:id/status", authorize("seller", "admin"), validate(validateOrderStatusUpdate), orderController.updateStatus);
+router.patch("/:id/confirm-delivery", authorize("buyer"), orderController.confirmDelivery);
 
 export default router;

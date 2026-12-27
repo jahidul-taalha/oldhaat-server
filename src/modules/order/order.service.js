@@ -1,4 +1,4 @@
-﻿import { ObjectId } from "mongodb";
+import { ObjectId } from "mongodb";
 import { getCollection } from "../../config/database.js";
 import ApiError from "../../utils/ApiError.js";
 
@@ -347,5 +347,26 @@ export const updateOrderFulfillmentStatus = async (orderId, user, nextStatus) =>
     { $set: { status: nextStatus, fulfillmentStatus: nextStatus, updatedAt: new Date() } },
     { returnDocument: "after" },
   );
+  return updated;
+};
+
+export const confirmOrderDeliveryByBuyer = async (orderId, user) => {
+  const order = await getOrderByIdForUser(orderId, user);
+  if (order.buyerId.toString() !== user.id) {
+    throw new ApiError(403, "Only the buyer who owns this order can confirm delivery");
+  }
+  if (order.paymentStatus !== "paid") {
+    throw new ApiError(409, "Only paid orders can be confirmed as delivered");
+  }
+  if (order.status !== "shipped") {
+    throw new ApiError(409, "Only shipped orders can be confirmed as delivered");
+  }
+
+  const updated = await getCollection(ORDERS).findOneAndUpdate(
+    { _id: order._id, buyerId: order.buyerId, status: "shipped", paymentStatus: "paid" },
+    { $set: { status: "delivered", fulfillmentStatus: "delivered", deliveredAt: new Date(), updatedAt: new Date() } },
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new ApiError(409, "Order could not be confirmed for delivery");
   return updated;
 };

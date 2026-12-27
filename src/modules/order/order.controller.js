@@ -1,4 +1,4 @@
-﻿import catchAsync from "../../utils/catchAsync.js";
+import catchAsync from "../../utils/catchAsync.js";
 import ApiResponse from "../../utils/ApiResponse.js";
 import * as orderService from "./order.service.js";
 
@@ -34,4 +34,13 @@ export const getById = catchAsync(async (req, res) => {
 export const updateStatus = catchAsync(async (req, res) => {
   const order = await orderService.updateOrderFulfillmentStatus(req.params.id, req.user, req.body.status);
   res.status(200).json(new ApiResponse(200, order, "Order status updated"));
+});
+
+export const confirmDelivery = catchAsync(async (req, res) => {
+  if (req.user.role !== "buyer") {
+    res.status(403).json(new ApiResponse(403, null, "Only buyers can confirm delivery"));
+    return;
+  }
+  const order = await orderService.confirmOrderDeliveryByBuyer(req.params.id, req.user);
+  res.status(200).json(new ApiResponse(200, order, "Delivery confirmed"));
 });
