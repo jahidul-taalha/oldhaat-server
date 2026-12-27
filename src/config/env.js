@@ -9,10 +9,12 @@ const required = (value, name) => {
   return value;
 };
 
+const isProduction = (process.env.NODE_ENV || "development") === "production";
+
 const config = {
   nodeEnv: process.env.NODE_ENV || "development",
   port: Number(process.env.PORT) || 5000,
-  clientUrl: process.env.CLIENT_URL || "http://localhost:3000",
+  clientUrl: process.env.CLIENT_URL || (isProduction ? required("", "CLIENT_URL") : "http://localhost:3000"),
   mongoUri: required(process.env.MONGODB_URI, "MONGODB_URI"),
   dbName: required(process.env.DB_NAME, "DB_NAME"),
   jwtSecret: required(process.env.JWT_SECRET, "JWT_SECRET"),
